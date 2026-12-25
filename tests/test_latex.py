@@ -54,6 +54,7 @@ def test_compiles_to_one_page(tmp_path):
 
 def test_lookalike_characters_survive():
     assert latex.escape("peer\u2011reviewed fine\u2010tuned 3\u00a0weeks") == "peer-reviewed f{}ine-tuned 3 weeks"  # f{}: no "ﬁ" ligature
+    assert latex.escape("the planner\u2019s \u201cstop\u201d rule") == "the planner's ``stop'' rule"
     assert latex.escape("a • b … c") == r"a \textbullet{} b \ldots{} c"
 
 

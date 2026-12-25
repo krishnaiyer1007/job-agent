@@ -347,7 +347,7 @@ TASK_NAMES = {
     "people": "Find people to contact", "redraft": "Redraft messages", "submit": "Submit",
     "first_read": "Hiring manager's first read",
     "research_scan": "Scan research feeds", "research_idea": "Draft a research idea",
-    "phd_prepare": "Prepare a PhD email",
+    "phd_prepare": "Prepare a PhD email", "phd_send": "Send a PhD email",
     "sync_profile": "Update profile from resume", "merge_resumes": "Merge resumes", "import_resume": "Read a resume PDF",
 }
 
@@ -2859,7 +2859,8 @@ def phd_card(app: Dashboard, url: str, doc: dict) -> str:
         state = "Email ready"
     warn = f'<p><b>Check before sending:</b> {esc("; ".join(doc["problems"]))}</p>' if doc.get("problems") else ""
     actions = "" if doc.get("sent_at") else (
-        f'<p><a class="button primary" target=_blank rel="noopener noreferrer" href="{esc(phd.gmail_url(doc))}">Open in '
+        (form(app, "/phd/send", f"Send now to {doc.get('to_name') or doc['to']}", {"url": url}, primary=True)
+         if phd.app_password() else "") + f'<p><a class="button" target=_blank rel="noopener noreferrer" href="{esc(phd.gmail_url(doc))}">Open in '
         f'Gmail</a> <span class=muted>Attach the CV yourself.</span></p>' + quiet(form(app, "/phd/sent", "I sent it", {"url": url})))
     return (card + f'<details><summary><b>{state}</b> · {esc(doc.get("to_name") or doc["to"])}</summary>'
             f'<p><b>To:</b> {esc(doc["to"])}<br><b>Subject:</b> {esc(doc["subject"])}</p>'
@@ -2916,7 +2917,7 @@ def page_research(app: Dashboard, q: str, flash: str, show: str = "") -> bytes:
     from public feeds. Check funding, eligibility and deadlines at the source: a lead may have closed. While the
     dashboard is open it scans every {RESEARCH_MINUTES} minutes and checks new PhDs against your CV.
     {"Emails to PhDs whose entry rules you meet are sent from your Gmail, up to " + str(phd.daily_limit()) + " a day."
-     if os.environ.get("GMAIL_APP_PASSWORD") else "Emails are written for you to send."} Applications are never submitted.</p>
+     if phd.app_password() else "Emails are written for you to send."} Applications are never submitted.</p>
     <p>{form(app, "/research/scan", "Scan now", primary=True)}</p>
     <p>{tabs}</p>
     <form action="/research" class=row><input type=hidden name=show value="{show}"><input type=text name=q value="{esc(q)}" aria-label="Filter leads"
@@ -3221,6 +3222,10 @@ def handler_for(app: Dashboard):
                 app.ensure_worker()
                 tracker.add_task("phd_prepare", arg=one.get("url", ""))
                 return "Writing a tailored CV and an email. They'll show under the PhD in a few minutes.", "/research?show=phd"
+            if path == "/phd/send":
+                app.ensure_worker()
+                tracker.add_task("phd_send", arg=one.get("url", ""))
+                return "Sending the email with its CV. Activity shows when it has gone.", "/research?show=phd"
             if path == "/phd/sent":
                 if not any(r["url"] == one.get("url") and d.get("body") for r, d in phd.phds()):
                     raise ValueError("No email is prepared for that PhD.")

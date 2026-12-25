@@ -193,8 +193,14 @@ def blocked(doc: dict, everyone: dict[str, dict]) -> str:
     return ""
 
 
+def app_password() -> str:
+    return os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
+
+
 def send(url: str, password: str) -> str:
     """Send one prepared email from your own Gmail, with the tailored CV attached."""
+    if not password:
+        raise ValueError("Not sent: add GMAIL_APP_PASSWORD to .env and restart the dashboard.")
     with closing(connect()) as db:
         everyone = saved(db)
     doc = everyone.get(url, {})
@@ -214,13 +220,18 @@ def send(url: str, password: str) -> str:
     return f"Emailed {doc.get('to_name') or doc['to']}."
 
 
+def send_now(url: str) -> str:
+    return send(url, app_password())
+
+
 def mark_sent(url: str) -> None:
     """You sent it yourself: never email that person again."""
     update(url, sent_at=time.time(), sending=False)
 
 
 def gmail_url(doc: dict) -> str:
-    return (f"https://mail.google.com/mail/?view=cm&fs=1&to={quote(doc['to'])}&su={quote(doc['subject'])}"
+    me = config.load_profile().get("contact", {}).get("email", "")  # Not whichever account the browser opens first.
+    return (f"https://mail.google.com/mail/?authuser={quote(me)}&view=cm&fs=1&to={quote(doc['to'])}&su={quote(doc['subject'])}"
             f"&body={quote(doc['body'])}")
 
 
@@ -229,7 +240,7 @@ def run(ctx, log=print) -> str:
     if ctx is None or ctx.llm is None:
         return ""
     new = assess(ctx, log)
-    password = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
+    password = app_password()
     contacted = {d["to"].lower() for _, d in phds() if d.get("to")}
     good = sorted(((r, d) for r, d in phds() if d.get("score", 0) >= GOOD_FIT and d.get("eligible") != "no"
                    and d.get("contact_email") and not d.get("body") and not d.get("failed")),

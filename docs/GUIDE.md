@@ -322,7 +322,8 @@ Ranked jobs and nothing is applied to; to prepare a role, paste its link on Toda
 resume and checks its entry rules (degree, nationality, dates); PhDs you can apply for come first. For good fits whose
 advert names a contact it writes a tailored CV and an enquiry email, up to `PHD_EMAIL_LIMIT` (3) a day and one per
 person. You send them with **Open in Gmail**, or set `GMAIL_APP_PASSWORD` in `.env` to have them sent for you: only when
-every stated entry rule is met, the address is in the advert, and the draft passed its checks. Applications through a
+every stated entry rule is met, the address is in the advert, and the draft passed its checks. **Send now** sends any
+other prepared email once you've read it. Applications through a
 university's own page are always yours to submit.
 
 `uv run job-agent research` scans once, `--watch` keeps scanning at each feed's interval until Ctrl+C, and

@@ -48,7 +48,8 @@ def preamble(pages: int = 1) -> str:
 
 # Characters models produce that the resume font can't print (they'd vanish).
 LOOKALIKES = {"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-", "\u00ad": "-",
-              "\u00a0": " ", "\u202f": " ", "\u2009": " ", "\u200b": "", "\u2060": ""}
+              "\u00a0": " ", "\u202f": " ", "\u2009": " ", "\u200b": "", "\u2060": "",
+              "\u2019": "'", "\u2018": "`", "\u201c": "``", "\u201d": "''"}  # LaTeX prints these curly.
 SYMBOLS = {"₹": "INR~", "–": "--", "—": "---", "•": r"\textbullet{}", "·": r"\textperiodcentered{}", "…": r"\ldots{}", "→": r"$\rightarrow$",
            "≥": r"$\geq$", "≤": r"$\leq$", "×": r"$\times$", "~": r"\textasciitilde{}"}
 

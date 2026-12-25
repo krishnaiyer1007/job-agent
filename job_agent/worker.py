@@ -326,6 +326,7 @@ def _research_scan(task, ctx, log) -> str:
 
 HANDLERS = {
     "research_scan": _research_scan,
+    "phd_send": lambda task, ctx, log: step("phd", "send_now")(task["arg"]),  # You pressed Send now.
     "phd_prepare": lambda task, ctx, log: step("phd", "prepare")(ctx, task["arg"], log),  # arg: the PhD's link
     "research_idea": _research_idea,
     "discover": _discover, "refresh": _refresh, "sync_profile": _sync_profile,
@@ -348,7 +349,7 @@ NEEDS_MODEL = ("sync_profile", "import_resume", "first_read", "link")
 # refresh (on the class platform reading every company board took over 15 minutes, most
 # of a session).
 LANES = (("score_matches",), ("refresh", "discover", "salaries"), ("people",),
-         ("research_scan", "research_idea", "phd_prepare"))
+         ("research_scan", "research_idea", "phd_prepare", "phd_send"))
 OWN_LANE = tuple(kind for kinds in LANES for kind in kinds)
 
 
