@@ -66,6 +66,34 @@ STATUS_RULES = [
 ]
 
 
+# The same for the UK. None: unclear for a new employer or later on, so the question is left for you.
+UK = "United Kingdom"
+UK_PLACE = re.compile(r"\b(u\.?k|united kingdom|great britain|(?<!new )england|scotland|(?<!south )wales|northern ireland)\b",
+                      re.I)
+UK_STATUS_RULES = [
+    (r"(british|uk|irish) (citizen|national)|citizen of (the united kingdom|ireland)", True, False, False,
+     "British or Irish citizen"),
+    (r"pre-?settled", True, False, None, "EU pre-settled status: full right to work now"),
+    (r"indefinite leave|\bilr\b|settled status", True, False, False, "Settled in the UK (indefinite leave to remain)"),
+    (r"student visa|tier 4", True, False, True,
+     "Student visa: limited hours in term time, full time in vacations and on course placements; "
+     "a permanent job needs another visa"),
+    (r"graduate (visa|route)", True, False, True,
+     "Graduate visa: may work now without sponsorship; staying on after it ends needs sponsorship"),
+    (r"youth mobility|high potential", True, False, True,
+     "Time-limited work visa: may work now without sponsorship; staying on after it ends needs sponsorship"),
+    (r"skilled worker", None, True, True, "Skilled Worker visa: a new employer must sponsor you"),
+    (r"(dependant|family|partner|other) visa", True, False, None, "Visa with full work rights: may work now"),
+    (r"no right to work", False, True, True, "No right to work in the UK without a visa"),
+]
+AUTHORIZED = {"authorized_in_us": "United States", "authorized_in_uk": UK}
+
+
+def authorized_in(auth: dict) -> tuple[str, bool | None] | None:
+    """(country, authorized there) when your status is set, else None."""
+    return next(((country, auth[key]) for key, country in AUTHORIZED.items() if key in auth), None)
+
+
 def path():
     return config.PROFILE_DIR / PATH_NAME
 
@@ -95,10 +123,13 @@ def work_authorization(text: str, country: str) -> dict:
     if not text:
         return {"status": "", "rule": "No status on the resume; nothing assumed."}
     out = {"status": text}
-    for pattern, authorized, now, later, rule in STATUS_RULES:
+    rules, key = (UK_STATUS_RULES, "authorized_in_uk") if country == UK else (STATUS_RULES, "authorized_in_us")
+    for pattern, authorized, now, later, rule in rules:
         if stated(pattern, text):
-            out.update(authorized_in_us=authorized, requires_sponsorship_now=now,
+            out.update({key: authorized}, requires_sponsorship_now=now,
                        requires_sponsorship_future=later, rule=rule)
+            if key == "authorized_in_uk" and "student visa" in rule.lower():
+                out["student_hours"] = True  # "Right to work?" on a permanent job is left for you.
             break
     if NO_SPONSOR.search(text):
         out.update(requires_sponsorship_now=False, requires_sponsorship_future=False)
@@ -144,8 +175,9 @@ def derive(llm, resume: str) -> tuple[dict, list[str]]:
     location = keep("location", reply["location"])
     if not location and education:
         location = education[0].get("location", "")
-    country = "United States" if re.search(r"\b(usa|united states|u\.s\.)\b|, [A-Z]{2}$",
-                                           location or "", re.I) else ""
+    # The UK first: "London, UK" also ends like a US state.
+    country = UK if UK_PLACE.search(location or "") else "United States" if re.search(
+        r"\b(usa|united states|u\.s\.)\b|, [A-Z]{2}$", location or "", re.I) else ""
     # Read in code where the resume says them plainly: one model wrote "mohammed" for "mohammad".
     block = "\n".join(resume.splitlines()[:4])
     email = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", block)

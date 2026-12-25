@@ -206,19 +206,26 @@ def save_search(tracker, settings, values: dict) -> tuple[str, bool]:
 AUTHORIZATION = {"citizen": "U.S. citizen", "permanent": "U.S. permanent resident (green card)",
                  "f1": "F-1 student (CPT/OPT)", "h1b": "On an H-1B visa", "j1": "J-1 visa holder",
                  "authorized": "Authorized to work in the U.S., no sponsorship needed (e.g. EAD)"}
+AUTHORIZATION_UK = {
+    "uk_citizen": "British or Irish citizen", "uk_settled": "Settled status or indefinite leave to remain (ILR)",
+    "uk_presettled": "EU pre-settled status", "uk_student": "Student visa", "uk_graduate": "Graduate visa",
+    "uk_skilled": "Skilled Worker visa",
+    "uk_mobility": "Youth Mobility or High Potential Individual visa",
+    "uk_other": "Dependant visa or other visa with full work rights", "uk_none": "No right to work in the UK yet"}
 
 
 def set_work_authorization(tracker, choice: str) -> dict:
     """Add your work authorization to profile.yaml (once; after that it's edited there)."""
-    from .profile_sync import work_authorization
+    from .profile_sync import UK, work_authorization
 
-    if choice not in AUTHORIZATION:
+    if choice not in {**AUTHORIZATION, **AUTHORIZATION_UK}:
         raise ValueError("Pick one of the listed statuses.")
     path = config.PROFILE_DIR / "profile.yaml"
     content = path.read_text(encoding="utf-8")
     if "work_authorization" in (yaml.safe_load(content) or {}):
         raise ValueError("profile.yaml already sets work_authorization: change it there, in Profile settings.")
-    auth = work_authorization(AUTHORIZATION[choice], "United States")
+    auth = (work_authorization(AUTHORIZATION_UK[choice], UK) if choice in AUTHORIZATION_UK
+            else work_authorization(AUTHORIZATION[choice], "United States"))
     save_profile(tracker, "profile.yaml", content.rstrip() + "\n\n# Set on the Profile page.\n"
                  + yaml.safe_dump({"work_authorization": auth}, sort_keys=False, allow_unicode=True))
     return auth

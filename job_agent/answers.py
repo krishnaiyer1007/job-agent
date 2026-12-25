@@ -22,6 +22,9 @@ VISA_SPONSORSHIP = (r"(visa|immigration|employment|work|h-?1b|status)\b[^?]*spon
                     r"sponsor[^?]*\b(visa|immigration|employment|work|h-?1b)|"
                     r"(require|need)s?\b[^?]{0,20}sponsorship")
 US = re.compile(r"\b(united states|u\.?s\.?a?\.?|america)\b", re.I)
+RIGHT_TO_WORK = r"\b(do|will) you\b[^?]*\b(right|permission) to work|\bare you\b[^?]*\b(eligible|entitled|permitted) to work"
+WORK_RIGHTS = re.compile(rf"authori[sz]ed to work|legally (able|eligible) to work|{RIGHT_TO_WORK}|{VISA_SPONSORSHIP}", re.I)
+UNLIMITED = re.compile(r"unrestricted|permanent|indefinite|restriction|unlimited|time.?limit|sponsor|full.?time|visa", re.I)
 OTHER_COUNTRY = re.compile(
     r"\b(canada|united kingdom|u\.?k\.?|britain|england|ireland|india|germany|france|netherlands|spain|"
     r"italy|switzerland|poland|europe|european union|eu|eea|australia|new zealand|singapore|japan|china|"
@@ -136,7 +139,41 @@ def sponsorship_answer(label: str, auth: dict) -> str | None:
         return yes_no(later)
     if asks_now and not asks_future:
         return yes_no(now)
+    if later is None and not now:
+        return None  # "Now or in the future", and the future isn't known.
     return yes_no(bool(now) or bool(later))
+
+
+def uk_answers(label: str, auth: dict, job: dict) -> tuple[str | None, str | None]:
+    """(right to work, sponsorship) for a UK status. Both None, so left for you, when the question or
+    the job is about another country, or the job's country isn't clear."""
+    from .filters import uk_place
+    from .profile_sync import UK_PLACE
+
+    rest = re.sub(r"\b(for|with|at|to|join) us\b", "", UK_PLACE.sub("", label))
+    if US.search(rest) or OTHER_COUNTRY.search(rest):
+        return None, None
+    places = [p for p in re.split(r";| OR ", job.get("location") or "") if p.strip()]
+    if not UK_PLACE.search(label) and not (places and all(uk_place(p) for p in places)):
+        return None, None
+    right = auth.get("authorized_in_uk")
+    # "...without restriction", "permanent right to work": Yes only when nothing limits yours. And a
+    # Student visa allows an internship or placement, not a permanent full-time job.
+    limited = auth.get("requires_sponsorship_future") is not False
+    if right and ((limited and UNLIMITED.search(label))
+                  or (auth.get("student_hours") and job.get("job_type") != "internship")):
+        right = None
+    return yes_no(right), sponsorship_answer(label, auth)
+
+
+def yours_to_answer(field: dict, profile: dict) -> bool:
+    """A UK applicant's work rights that the rules couldn't settle: never the model's guess, nor an
+    answer approved for another job (the country and kind of job change what's true)."""
+    from .profile_sync import UK
+
+    return bool(WORK_RIGHTS.search(field["label"]) and field["kind"] != "textarea" and (
+        (profile.get("contact") or {}).get("country") == UK
+        or "authorized_in_uk" in (profile.get("work_authorization") or {})))
 
 
 EDUCATION_ROW = re.compile(r"^(school|degree|discipline|start-year|end-year|start-month|end-month)--(\d+)$")
@@ -306,6 +343,10 @@ def from_profile(field: dict, profile: dict, job: dict) -> tuple[object, str] | 
     # Authorization and sponsorship in your profile are for the US: a question about
     # another country is left for you.
     elsewhere = bool(OTHER_COUNTRY.search(label)) and not US.search(label)
+    authorized = None if elsewhere else yes_no(auth.get("authorized_in_us"))
+    sponsorship = None if elsewhere else sponsorship_answer(label, auth)
+    if "authorized_in_uk" in auth:
+        authorized, sponsorship = uk_answers(label, auth, job)
     month, year = graduation(profile)
     start_month, start_year = month_year(education.get("start"))
     by_key = {
@@ -375,9 +416,9 @@ def from_profile(field: dict, profile: dict, job: dict) -> tuple[object, str] | 
             (r"other (url|website|link)", contact.get("website")),
             (r"github", contact.get("github")),
             (r"\b(website|portfolio)\b", contact.get("website") or contact.get("github")),
-            (r"authori[sz]ed to work|legally (able|eligible) to work|work authori[sz]ation",
-             None if elsewhere else yes_no(auth.get("authorized_in_us"))),
-            (VISA_SPONSORSHIP, None if elsewhere else sponsorship_answer(label, auth)),
+            (r"authori[sz]ed to work|legally (able|eligible) to work|work authori[sz]ation", authorized),
+            (RIGHT_TO_WORK, authorized),
+            (VISA_SPONSORSHIP, sponsorship),
             (r"how did you (hear|find|learn)|where did you (hear|find)|which channel",
              standard.get("how_did_you_hear")),
             (r"(previously|ever) (been )?(work|employ)|worked (at|for) .* before|"
@@ -460,6 +501,8 @@ def draft(fields: list[dict], profile: dict, job: dict, saved: dict,
             answer["note"] = row_note(field, profile)
         elif norm(field["label"]) in saved_by_label:
             answer["value"], answer["source"] = saved_by_label[norm(field["label"])], "saved"
+        elif yours_to_answer(field, profile):
+            answer["note"] = "Depends on your visa and this job, so it's left for you."
         elif answer["fingerprint"] in bank:
             answer["value"], answer["source"] = bank[answer["fingerprint"]]["value"], "approved earlier"
         elif field["key"] == "cover_letter" or field["kind"] == "file":

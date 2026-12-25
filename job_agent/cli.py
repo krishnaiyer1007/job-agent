@@ -260,6 +260,28 @@ def cmd_demo(args) -> None:
         server.wait()
 
 
+def cmd_research(args) -> None:
+    from . import research_watch
+
+    if args.idea:
+        settings = config.Settings.from_env(require_model=False)
+        try:
+            idea = research_watch.idea(args.idea, research_watch.local_model(settings))
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
+        print("Unverified idea, from abstracts only")
+        for key in research_watch.IDEA_KEYS:
+            print(f"\n{key.capitalize()}: {idea[key]}")
+        print("\nCompared:", *(s["url"] for s in idea["sources"]), sep="\n  ")
+    elif args.watch:
+        try:
+            research_watch.watch()
+        except KeyboardInterrupt:
+            pass
+    else:
+        research_watch.scan()
+
+
 def cmd_demo_site(args) -> None:
     from .demo_site import serve
 
@@ -289,6 +311,10 @@ def main() -> None:
     ats.add_argument("posting", help="The posting: a .txt file, a URL, or - for standard input.")
     ats.add_argument("--resume", help="A resume PDF to score after your master resume (default: only the master).")
     ats.add_argument("--title", help="The job title, if the posting text doesn't say it.")
+    watch = sub.add_parser("research", help="Scan the research feeds (PhDs, part-time remote roles, new papers).")
+    either = watch.add_mutually_exclusive_group()
+    either.add_argument("--watch", action="store_true", help="Keep scanning, each feed at its own interval.")
+    either.add_argument("--idea", metavar="URL", help="Draft an idea from a saved paper, with the local model.")
     dash = sub.add_parser("dashboard", help="Open the local dashboard (starts the worker).")
     dash.add_argument("--port", type=int, default=8770)
     sub.add_parser("worker", help="Run queued tasks (the dashboard starts this for you).")
@@ -308,6 +334,7 @@ def main() -> None:
         "resumes": cmd_resumes,
         "history": cmd_history,
         "ats": cmd_ats,
+        "research": cmd_research,
         "dashboard": cmd_dashboard,
         "worker": cmd_worker,
         "demo": cmd_demo,

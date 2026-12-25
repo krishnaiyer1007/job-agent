@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -118,12 +119,23 @@ SEARCH_KEYS = ("description", "roles", "fields", "job_types", "include_senior", 
                "people_kinds", "people_per_job", "people_when", "cover_letter")
 
 
+# "No filter", as people type it: read literally, "all over the world" once kept 0 of 132,223 jobs.
+ANY_PLACE = re.compile(r"any(where)?( in the world)?|(all )?(over|around) the world|everywhere|world ?wide|global(ly)?|"
+                       r"all( (locations|countries|places))?", re.I)
+ANY_TERM = re.compile(r"any ?(time|term|season)?|all( (terms|seasons))?|whenever|flexible", re.I)
+
+
 def load_search() -> dict:
     path = PROFILE_DIR / "search.yaml"
     if not path.exists():
         return {}
-    return {k: v for k, v in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).items()
-            if k in SEARCH_KEYS}
+    found = {k: v for k, v in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).items()
+             if k in SEARCH_KEYS}
+    if any(ANY_PLACE.fullmatch(str(p).strip()) for p in found.get("locations") or []):
+        found["locations"] = ["any"]
+    if any(ANY_TERM.fullmatch(str(t).strip()) for t in found.get("terms") or []):
+        found["terms"] = []
+    return found
 
 
 def save_search(values: dict) -> None:

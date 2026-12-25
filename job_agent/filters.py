@@ -18,6 +18,7 @@ SENIOR = re.compile(r"\b(senior|sr\.?|staff|principal|lead|manager|director|head
 DEGREES = {
     "bachelor": "Bachelor's", "b.s": "Bachelor's", "b.a": "Bachelor's", "bs ": "Bachelor's",
     "master": "Master's", "m.s": "Master's", "m.eng": "Master's", "mba": "MBA",
+    "beng": "Bachelor's", "b.eng": "Bachelor's", "bsc": "Bachelor's", "meng": "Master's", "msc": "Master's",
     "ph.d": "PhD", "phd": "PhD", "doctor": "PhD", "associate": "Associate's",
 }
 # Posting text that rules out applicants who need sponsorship.
@@ -26,6 +27,11 @@ NO_SPONSORSHIP = re.compile(
     r"(visa\s+)?sponsor|without\s+(the\s+need\s+for\s+)?(visa\s+)?sponsorship|"
     r"u\.?s\.?\s+citizen(ship)?\s+(is\s+)?required|must\s+be\s+a\s+u\.?s\.?\s+citizen|"
     r"security\s+clearance|\bITAR\b", re.I)  # Whole word: "military" once matched "itar".
+
+
+BRITISH_ONLY = re.compile(r"must (be|hold)\s+(a\s+)?(sole\s+)?(british|uk)\s+(citizen|national)|"
+                          r"(british|uk)\s+(citizen(ship)?|national(s|ity)?)\s+(is\s+|are\s+)?(only|required)|"
+                          r"sole (british|uk) national", re.I)
 
 
 def place_tokens(place: str) -> set[str]:
@@ -84,9 +90,42 @@ def in_us(place: str) -> bool:
     return bool(US_PLACE.search(text))
 
 
-def location_ok(job_locations: list[str], wanted: list[str]) -> bool:
-    """`Remote` means remote in the US (or unspecified); list e.g. "Remote in Canada" otherwise.
-    `United States` keeps a job with any listed location in the US."""
+UK_WANTED = {"united kingdom", "uk", "u.k.", "great britain", "uk only", "anywhere in the uk"}
+UK_CITY = re.compile(
+    r"\b(london|manchester|birmingham|leeds|liverpool|sheffield|bristol|cambridge|oxford|edinburgh|glasgow|cardiff|"
+    r"belfast|newcastle|nottingham|leicester|southampton|portsmouth|reading|coventry|milton keynes|preston|chelmsford|"
+    r"(?<!new )york|bath|brighton|derby|swindon|guildford|aberdeen|dundee|exeter|norwich|warwick)\b", re.I)
+# UK city names used elsewhere: "London, ON", "Newcastle, Australia" (US states are US_PLACE's).
+NOT_UK = re.compile(r"\bON\b|ontario|canada|australia|\bNSW\b|new zealand|south africa|jamaica|ireland|india")
+OPEN_REMOTE = re.compile(r"\b(emea|europe|worldwide|global|anywhere)\b", re.I)
+
+
+def uk_place(place: str) -> bool:
+    """A place in the UK: "London", "Remote - UK", "Horsham, UK"; not "London, ON" or "Cambridge, MA"."""
+    from .profile_sync import UK_PLACE
+
+    return bool(UK_PLACE.search(place) or (UK_CITY.search(place) and not US_PLACE.search(place)
+                                           and not NOT_UK.search(place) and not NOT_UK.search(place.lower())))
+
+
+def in_uk(place: str) -> bool:
+    """As in_us, for the UK: a bare "Remote" counts."""
+    return uk_place(place) or bool(re.fullmatch(r"(fully )?remote", place.strip(), re.I))
+
+
+def remote_ok(place: str, uk: bool) -> bool:
+    """Remote from your country, as far as the listing says."""
+    if "remote" not in place.lower():
+        return False
+    if uk:
+        return bool(uk_place(place) or OPEN_REMOTE.search(place)
+                    or not (US_PLACE.search(place) or REMOTE_ELSEWHERE.search(place)))
+    return not REMOTE_ELSEWHERE.search(place)
+
+
+def location_ok(job_locations: list[str], wanted: list[str], country: str = "") -> bool:
+    """`Remote` means remote in your country (`country`, the US unless it's the UK) or unspecified; list e.g.
+    "Remote in Canada" otherwise. `United States` or `United Kingdom` keeps a job with any listed location there."""
     if not wanted or any(w.lower() in ("any", "anywhere") for w in wanted):
         return True
     if not any(p.strip() for p in job_locations):
@@ -94,10 +133,12 @@ def location_ok(job_locations: list[str], wanted: list[str]) -> bool:
     if any(w.lower().strip() in US_WANTED for w in wanted):
         if any(in_us(p) for part in job_locations for p in re.split(r";| OR ", part)):
             return True
+    uk = any(w.lower().strip() in UK_WANTED for w in wanted)
+    if uk and any(in_uk(p) for part in job_locations for p in re.split(r";| OR ", part)):
+        return True
     text = " ; ".join(job_locations).lower()
     if any(w.lower() == "remote" for w in wanted):
-        if any("remote" in place.lower() and not REMOTE_ELSEWHERE.search(place)
-               for place in job_locations):
+        if any(remote_ok(place, uk or country == "United Kingdom") for place in job_locations):
             return True
     for place in wanted:
         if place.lower() == "remote":
@@ -138,7 +179,7 @@ def check(job: dict, details: dict, profile: dict) -> str | None:
     if job.get("job_type") and job["job_type"] not in job_types:
         return f"Job type {job['job_type']} not wanted."
     locations = details.get("locations") or [job.get("location") or ""]
-    if not location_ok(locations, prefs.get("locations", [])):
+    if not location_ok(locations, prefs.get("locations", []), (profile.get("contact") or {}).get("country", "")):
         return (f"Location: {'; '.join(locations)[:120]} (you're looking in "
                 f"{', '.join(prefs.get('locations', []))[:80]}; change it on the Search page).")
     terms = prefs.get("terms") or []
@@ -181,10 +222,16 @@ def sponsorship_problem(description: str, profile: dict) -> str | None:
     """Checked once the posting text is available (Simplify doesn't record it reliably)."""
     auth = profile.get("work_authorization", {})
     needs = auth.get("requires_sponsorship_now") or auth.get("requires_sponsorship_future")
-    if not needs:
-        return None
     text = description or ""
-    match = NO_SPONSORSHIP.search(text)
+    if "authorized_in_uk" in auth:
+        # Student and Graduate visas work without sponsorship for now, so "we can't sponsor" alone doesn't
+        # rule them out; "British citizens only" rules out anyone who isn't settled.
+        settled = auth.get("requires_sponsorship_future") is False
+        match = None if settled else BRITISH_ONLY.search(text)
+        if not match and auth.get("requires_sponsorship_now"):
+            match = NO_SPONSORSHIP.search(text)
+    else:
+        match = NO_SPONSORSHIP.search(text) if needs else None
     if not match:
         return None
     # The words around it, so you can judge the catch yourself (a bare "ITAR" says little).

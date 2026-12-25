@@ -171,13 +171,13 @@ Kinds:
 - undergrad_only: requires current enrollment in a bachelor's / undergraduate program, ruling out
   master's students (not "pursuing a degree", not "BS, MS or PhD").
 - no_visa_support: says it will not take CPT, OPT or F-1 students, or any type of work authorization,
-  or requires US citizenship / permanent residency / a security clearance. A plain "no visa
-  sponsorship" does NOT count: an F-1 intern on CPT needs no sponsorship.
+  or requires US or British citizenship / permanent residency / a security clearance. A plain "no visa
+  sponsorship" or "must have the right to work in the UK" does NOT count: a student visa allows internships.
 - wrong_term: the internship runs in a term other than the one the candidate wants (e.g. spring or
   fall co-op only, or a start date outside it).
 - not_internship: a full-time or senior role when the candidate wants an internship.
-- different_field: the job is plainly outside data, ML, AI, computer vision, robotics, analytics, quant
-  and software (e.g. sales, nursing, mechanical design, accounting)."""
+- different_field: the job is plainly outside both what the candidate wants and what they study
+  (e.g. sales, nursing, accounting for an engineer)."""
 
 DEALBREAKERS = ("phd_only", "undergrad_only", "no_visa_support", "wrong_term", "not_internship", "different_field")
 PRESCREEN_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["dealbreakers"],
@@ -186,7 +186,7 @@ PRESCREEN_SCHEMA = {"type": "object", "additionalProperties": False, "required":
                         "properties": {"kind": {"type": "string", "enum": list(DEALBREAKERS)},
                                        "quote": {"type": "string"}}}}}}
 SAID = {"phd_only": "the posting requires PhD enrollment", "undergrad_only": "the posting is for undergraduates only",
-        "no_visa_support": "the posting rules out CPT/OPT or sponsorship", "wrong_term": "it runs in another term",
+        "no_visa_support": "the posting rules out your kind of work authorization", "wrong_term": "it runs in another term",
         "not_internship": "it isn't an internship", "different_field": "it's outside your fields"}
 
 
@@ -262,7 +262,11 @@ def prescreen(ctx, job: dict, description: str, profile: dict, master: str, sett
         text = squashed(f'{job["title"]} {description}')
         wanted = [squashed(t) for t in prefs.get("terms") or []]
         found, unproven = [], []
+        # "Undergraduates only" is no obstacle to one: the model sometimes lists it anyway.
+        undergraduate = filters.degree_levels(profile) == {"Bachelor's"}
         for item in seen.get("dealbreakers") or []:
+            if undergraduate and item["kind"] == "undergrad_only":
+                continue
             quote = squashed(item.get("quote") or "")
             (found if len(quote) >= 8 and quote in text and stands(item["kind"], quote, wanted) else unproven).append(item)
         for item in unproven:

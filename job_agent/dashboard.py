@@ -9,10 +9,15 @@ this page's own origin with this session's token.
 import difflib
 import html
 import json
+import os
 import re
 import secrets
 import subprocess
 import sys
+import threading
+import time
+from contextlib import closing
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
@@ -20,7 +25,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from email.parser import BytesParser
 from email.policy import default as email_policy
 
-from . import (actions, answers, claude_login, config, first_read, history, matching, packets, people, resumes, salary, sources,
+from . import (actions, answers, claude_login, config, first_read, history, matching, packets, people, phd, profile_sync, research_watch, resumes, salary, sources,
                stopping, strategy, systems, trace)
 from . import llm as llm_models
 from .chat import ChatStore, Turns
@@ -139,7 +144,7 @@ class Dashboard:
 # The menu in two groups: the daily path (find, review, track) and, set apart, what you set up
 # once and come back to rarely. Same pages and addresses as before; only the order and weight changed.
 NAV_DAILY = [("/", "Today"), ("/status", "Status"), ("/jobs", "Ranked jobs"), ("/queue", "To review"),
-             ("/applications", "Applications"), ("/assistant", "Assistant")]
+             ("/applications", "Applications"), ("/research", "Research"), ("/assistant", "Assistant")]
 NAV_SETUP = [("/search", "Search"), ("/resumes", "Resumes"), ("/profile", "Profile"), ("/activity", "Activity"),
              ("/how", "How it works")]
 NAV = NAV_DAILY + NAV_SETUP
@@ -341,6 +346,8 @@ TASK_NAMES = {
     "prepare": "Prepare", "link": "Prepare from a link", "draft": "Draft missing answers", "render": "Typeset again", "letter": "Write a cover letter",
     "people": "Find people to contact", "redraft": "Redraft messages", "submit": "Submit",
     "first_read": "Hiring manager's first read",
+    "research_scan": "Scan research feeds", "research_idea": "Draft a research idea",
+    "phd_prepare": "Prepare a PhD email",
     "sync_profile": "Update profile from resume", "merge_resumes": "Merge resumes", "import_resume": "Read a resume PDF",
 }
 
@@ -518,11 +525,13 @@ def wants_step(app: Dashboard) -> str:
                     f'{" checked" if t in types else ""}> {label}</label>'
                     for t, label in (("internship", "Internships"), ("full_time", "Full-time")))
     places = [p for p in prefs.get("locations") or [] if p.lower() != "any"]
+    if not places and (config.load_profile().get("contact") or {}).get("country") == "United Kingdom":
+        places = ["United Kingdom", "Remote"]
     auth = config.load_profile().get("work_authorization") or {}
-    if "authorized_in_us" in auth:
+    if profile_sync.authorized_in(auth):
         status = f'<p class=muted style="margin:12px 0 0">Work authorization: {esc(auth.get("rule") or "set")}.</p>'
     else:
-        options = "".join(f'<option value="{k}">{esc(v)}</option>' for k, v in actions.AUTHORIZATION.items())
+        options = authorization_options()
         status = (f'<p style="margin:12px 0 4px"><b>Your work authorization</b> <span class=muted>(nearly every form '
                   f'asks; answered from this by fixed rules, never guessed)</span></p><select name=authorization '
                   f'style="width:auto"><option value="">Not listed: I\'ll set it on Profile</option>{options}</select>')
@@ -533,9 +542,9 @@ def wants_step(app: Dashboard) -> str:
             f'engineering internships for summer 2027, ideally at product companies. Not interested in sales.">'
             f'{esc(prefs.get("description", ""))}</textarea>'
             f'<div class=row style="gap:18px;margin-top:10px">{boxes}</div>'
-            f'<p style="margin:12px 0 4px"><b>Where?</b> <span class=muted>(one per line; "United States" for anywhere in the US; "Remote" for remote in the '
-            f'US; empty for anywhere)</span></p><textarea name=locations style="min-height:60px" placeholder="New York, '
-            f'NY&#10;Remote">{esc(chr(10).join(places))}</textarea>'
+            f'<p style="margin:12px 0 4px"><b>Where?</b> <span class=muted>(one per line; "United Kingdom" or "United States" for anywhere there; "Remote" '
+            f'for remote in your country; empty for anywhere)</span></p><textarea name=locations style="min-height:60px" '
+            f'placeholder="London&#10;Remote">{esc(chr(10).join(places))}</textarea>'
             f'<p style="margin:12px 0 4px"><b>Internship season</b> <span class=muted>(e.g. Summer 2027; empty for '
             f'any)</span></p><input type=text name=terms value="{esc(", ".join(prefs.get("terms") or []))}">'
             f'{status}<div class=row style="margin-top:14px"><button class=primary>Save and find jobs</button>'
@@ -1161,6 +1170,12 @@ def also_listed(others: list[dict]) -> str:
             f'{": " + esc(", ".join(places[:3])) if places else ""}</summary><ul style="margin:4px 0">{items}</ul></details>')
 
 
+def authorization_options() -> str:
+    return "".join(f'<optgroup label="{country}">' + "".join(f'<option value="{k}">{esc(v)}</option>' for k, v in group.items())
+                   + "</optgroup>" for country, group in (("United Kingdom", actions.AUTHORIZATION_UK),
+                                                          ("United States", actions.AUTHORIZATION)))
+
+
 def page_search(app: Dashboard, flash: str) -> bytes:
     prefs = config.load_profile().get("preferences", {})
     threshold = config.fit_threshold({"preferences": prefs}, app.settings)
@@ -1195,7 +1210,7 @@ def page_search(app: Dashboard, flash: str) -> bytes:
     <div class=row style="gap:18px;margin-bottom:12px">{field_boxes}</div>
     <p style="margin:0 0 4px"><b>Job types</b></p>
     <div class=row style="gap:18px">{checks}</div>
-    <p style="margin:12px 0 4px"><b>Locations</b> <span class=muted>(one per line; "Remote" means remote in the US; "any" for no filter)</span></p>
+    <p style="margin:12px 0 4px"><b>Locations</b> <span class=muted>(one per line; "United Kingdom" or "United States" for anywhere there; "Remote" means remote in your country; "any" for no filter)</span></p>
     <textarea name=locations style="min-height:70px">{listed('locations', chr(10))}</textarea>
     <p style="margin:12px 0 4px"><b>Internship seasons</b> <span class=muted>(comma-separated, e.g. Summer 2027; empty for any)</span></p>
     <input type=text name=terms value="{listed('terms')}">
@@ -1845,6 +1860,7 @@ def next_step(app: Dashboard, job: dict, packet: dict, problems: list, warn: lis
 def profile_answers(profile: dict, job: dict) -> list[tuple[str, str]]:
     """What most forms ask, from your profile, for a form Job Agent never saw (a CAPTCHA stopped it)."""
     contact, auth, eeo = profile.get("contact", {}), profile.get("work_authorization", {}), profile.get("eeo", {})
+    where = profile_sync.authorized_in(auth)
     school = (profile.get("education") or [{}])[0]
     first, _, last = (contact.get("name") or "").partition(" ")
     yes = lambda v: "Yes" if v is True else "No" if v is False else (v or "")  # noqa: E731
@@ -1853,7 +1869,7 @@ def profile_answers(profile: dict, job: dict) -> list[tuple[str, str]]:
             ("LinkedIn", contact.get("linkedin")), ("Website", contact.get("website")), ("GitHub", contact.get("github")),
             ("School", school.get("school")), ("Degree", " ".join(x for x in (school.get("degree"), school.get("major")) if x)),
             ("Graduation", school.get("graduation")),
-            ("Authorized to work in the US", yes(auth.get("authorized_in_us"))),
+            *([(f"Authorized to work in the {where[0]}", yes(where[1]))] if where else []),
             ("Need sponsorship now or in the future", yes(auth.get("requires_sponsorship_future"))),
             ("How did you hear about this job", f'{job["company"]} careers page'),
             ("Gender", eeo.get("gender")), ("Race / ethnicity", eeo.get("race_ethnicity")),
@@ -2402,15 +2418,16 @@ def page_profile(app: Dashboard, flash: str) -> bytes:
         '<div class=card><h2>From your resume</h2><p class=muted>Nothing yet: add your '
         '<a href="/resumes">master resume</a> and your details are read from it.</p></div>')
     auth = config.load_profile().get("work_authorization") or {}
-    if "authorized_in_us" in auth:
+    if where := profile_sync.authorized_in(auth):
+        said = lambda v: "left for you" if v is None else "yes" if v else "no"  # noqa: E731
         status = (f'<div class=card><h2>Work authorization</h2><p style="margin:0">{esc(auth.get("rule") or auth.get("status") or "From your profile")}: '
-                  f'authorized in the U.S. {"yes" if auth["authorized_in_us"] else "no"}; sponsorship now '
-                  f'{"yes" if auth.get("requires_sponsorship_now") else "no"}, later '
-                  f'{"yes" if auth.get("requires_sponsorship_future") else "no"}.</p><p class=muted '
+                  f'authorized in the {where[0]}: {said(where[1])}; sponsorship now: '
+                  f'{said(auth.get("requires_sponsorship_now"))}, later: '
+                  f'{said(auth.get("requires_sponsorship_future"))}.</p><p class=muted '
                   f'style="margin:6px 0 0">Forms\' authorization and sponsorship questions are answered from this, '
                   f'in code. Change it under work_authorization in Profile settings.</p></div>')
     else:
-        options = "".join(f'<option value="{k}">{esc(v)}</option>' for k, v in actions.AUTHORIZATION.items())
+        options = authorization_options()
         status = (f'<div class="card" id=authorization><h2>Work authorization</h2><p class=muted>Not set, so every '
                   f'form\'s "authorized to work?" and "need sponsorship?" questions are left for you. Choose once '
                   f'and they\'re answered in code from fixed rules. Not listed? Add it in Profile settings.</p>'
@@ -2820,6 +2837,96 @@ def chat_card(app: Dashboard, item_id: int, choice: str) -> None:
         raise ValueError("Unknown choice.")
 
 
+RESEARCH_SHOWN = 100
+RESEARCH_MINUTES = 30
+
+
+def phd_card(app: Dashboard, url: str, doc: dict) -> str:
+    """How a PhD fits you, and its email: write it, read it, send it."""
+    if "score" not in doc:
+        return "<p class=muted>Not checked against your CV yet: the next scan does it.</p>"
+    rules = {"yes": "You meet the stated entry rules", "unclear": "Check the entry rules",
+             "no": "You don't meet the entry rules"}[doc["eligible"]]
+    card = (f'<p><b>Fit {doc["score"]}/100 · {rules}</b>{": " + esc(doc["blocker"]) if doc["blocker"] else ""}</p>'
+            f'<p>{esc(doc["reason"])}</p>')
+    if not doc.get("body"):
+        if doc["eligible"] == "no" or not doc.get("contact_email"):
+            return card
+        return card + form(app, "/phd/prepare", "Prepare CV and email", {"url": url})
+    if doc.get("sent_at"):
+        state = f'Emailed {datetime.fromtimestamp(doc["sent_at"]):%Y-%m-%d %H:%M}'
+    else:
+        state = "Email ready"
+    warn = f'<p><b>Check before sending:</b> {esc("; ".join(doc["problems"]))}</p>' if doc.get("problems") else ""
+    actions = "" if doc.get("sent_at") else (
+        f'<p><a class="button primary" target=_blank rel="noopener noreferrer" href="{esc(phd.gmail_url(doc))}">Open in '
+        f'Gmail</a> <span class=muted>Attach the CV yourself.</span></p>' + quiet(form(app, "/phd/sent", "I sent it", {"url": url})))
+    return (card + f'<details><summary><b>{state}</b> · {esc(doc.get("to_name") or doc["to"])}</summary>'
+            f'<p><b>To:</b> {esc(doc["to"])}<br><b>Subject:</b> {esc(doc["subject"])}</p>'
+            f'<p style="white-space:pre-wrap">{esc(doc["body"])}</p></details>{warn}'
+            f'<p><a target=_blank href="/file?path={esc(doc["cv"])}">Tailored CV ↗</a></p>{actions}')
+
+
+def page_research(app: Dashboard, q: str, flash: str, show: str = "") -> bytes:
+    """Leads from the research feeds: PhDs, then part-time remote roles, then papers."""
+    with closing(research_watch.connect()) as db:
+        rows, ideas = research_watch.leads(db), research_watch.ideas(db)
+    fits = {r["url"]: d for r, d in phd.phds()}
+    rank = {"yes": 0, "unclear": 1, "no": 3}  # PhDs you can apply for first, best fit first; not yet checked: 2.
+    rows.sort(key=lambda r: (rank.get(fits[r["url"]].get("eligible"), 2), -fits[r["url"]].get("score", 0))
+              if r["url"] in fits else (4, 0))
+    groups = {"phd": "PhDs", "role": "Other roles", "paper": "Papers"}
+
+    def group(r):
+        return {"PhD": "phd", "Paper": "paper"}.get(r["label"], "role")
+
+    show = show if show in groups else ""
+    counts = {key: sum(group(r) == key for r in rows) for key in groups}
+    found = [r for r in rows if show in ("", group(r)) and q.lower() in " ".join((r["title"], r["authors"], r["label"], r["source"], r["body"])).lower()]
+    cards = []
+    for r in found[:RESEARCH_SHOWN]:
+        idea = ideas.get(r["url"])
+        extra = ""
+        if idea:
+            sources = "".join(f'<li><a href="{esc(s["url"])}" target=_blank rel="noopener noreferrer">{esc(s["title"])}</a></li>'
+                              for s in idea["sources"])
+            extra = ("<details><summary><b>Idea</b> <span class=muted>(unverified, from abstracts only)</span></summary>"
+                     + "".join(f"<p><b>{k.capitalize()}:</b> {esc(idea[k])}</p>" for k in research_watch.IDEA_KEYS)
+                     + f"<p><b>Compared:</b></p><ol>{sources}</ol></details>")
+        elif r["label"] == "Paper" and app.settings.local_model:
+            extra = quiet(form(app, "/research/idea", "Draft an idea", {"url": r["url"]}))
+        seen = datetime.fromtimestamp(r["last_seen"])
+        facts = research_watch.quotes(r["body"]) if r["label"] == "PhD" else {}
+        if r.get("deadline"):
+            facts["Deadline"] = r["deadline"]
+        if r["url"] in fits:
+            extra = phd_card(app, r["url"], fits[r["url"]])
+        told = "".join(f"<p><b>{name}:</b> {esc(text)}</p>" for name, text in facts.items())
+        cards.append(f'<div class=card><span class=tag>{esc(r["label"])}</span> <span class=muted>{esc(r["source"])} · '
+                     f'last seen {seen:%Y-%m-%d %H:%M}</span><h2><a href="{esc(r["url"])}" target=_blank '
+                     f'rel="noopener noreferrer">{esc(r["title"])}</a></h2><p class=muted>{esc(r["authors"])} '
+                     f'{esc(r["published"])}</p>{told}<details><summary>Source text</summary><p>{esc(r["body"])}</p></details>'
+                     f'{extra}</div>')
+    tabs = " · ".join(
+        f"<b>{name}</b>" if key == show else f'<a href="/research?{esc(urlencode({"show": key, "q": q}))}">{name}</a>'
+        for key, name in (("", f"All ({len(rows)})"), *((k, f"{n} ({counts[k]})") for k, n in groups.items())))
+    more = f" Showing the first {RESEARCH_SHOWN}; filter to narrow it." if len(found) > RESEARCH_SHOWN else ""
+    body = f"""<h1>Research</h1>
+    <p class=muted>PhDs worldwide in robotics, AI and engineering, part-time remote research roles, and new papers,
+    from public feeds. Check funding, eligibility and deadlines at the source: a lead may have closed. While the
+    dashboard is open it scans every {RESEARCH_MINUTES} minutes and checks new PhDs against your CV.
+    {"Emails to PhDs whose entry rules you meet are sent from your Gmail, up to " + str(phd.daily_limit()) + " a day."
+     if os.environ.get("GMAIL_APP_PASSWORD") else "Emails are written for you to send."} Applications are never submitted.</p>
+    <p>{form(app, "/research/scan", "Scan now", primary=True)}</p>
+    <p>{tabs}</p>
+    <form action="/research" class=row><input type=hidden name=show value="{show}"><input type=text name=q value="{esc(q)}" aria-label="Filter leads"
+    placeholder="Filter by topic, author or role"><button>Filter</button></form>
+    <p class=muted>{len(found)} shown of {len(rows)} saved.{more}</p>
+    {"".join(cards) or f"<div class=card>{'Nothing matches that filter.' if rows else 'Nothing yet. Press Scan now.'}</div>"}"""
+    busy = any(t["kind"].startswith(("research_", "phd_")) and t["status"] in ("queued", "running") for t in app.tracker.tasks())
+    return layout(app, "/research", body, flash, refresh=busy)
+
+
 def page_activity(app: Dashboard) -> bytes:
     """Recent runs on jobs (each opens its timeline), then the worker's raw log."""
     text = LOG_PATH.read_text(encoding="utf-8")[-20000:] if LOG_PATH.exists() else (
@@ -2951,6 +3058,8 @@ def handler_for(app: Dashboard):
                 return self.send(page_resumes(app, flash))
             if url.path == "/applications":
                 return self.send(page_applications(app, query.get("outcome", ""), flash))
+            if url.path == "/research":
+                return self.send(page_research(app, query.get("q", "").strip(), flash, query.get("show", "")))
             if url.path == "/applications.csv":
                 target = config.DATA_DIR / "applications-export.csv"
                 history.export_sheet(target, app.tracker)
@@ -3104,6 +3213,23 @@ def handler_for(app: Dashboard):
                 return ("Searching job sites (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, "
                         "BambooHR, Jobvite, JazzHR, iCIMS) for your roles. Companies found are read on every "
                         "refresh from now on."), "/"
+            if path == "/research/scan":
+                app.ensure_worker()
+                tracker.add_task("research_scan")
+                return "Scanning the research feeds.", "/research"
+            if path == "/phd/prepare":
+                app.ensure_worker()
+                tracker.add_task("phd_prepare", arg=one.get("url", ""))
+                return "Writing a tailored CV and an email. They'll show under the PhD in a few minutes.", "/research?show=phd"
+            if path == "/phd/sent":
+                if not any(r["url"] == one.get("url") and d.get("body") for r, d in phd.phds()):
+                    raise ValueError("No email is prepared for that PhD.")
+                phd.mark_sent(one["url"])
+                return "Marked as sent.", "/research?show=phd"
+            if path == "/research/idea":
+                app.ensure_worker()
+                tracker.add_task("research_idea", arg=one.get("url", ""))
+                return "Comparing the abstracts with your local model. The idea will show under the paper.", "/research"
             if path == "/salaries":
                 app.ensure_worker()
                 tracker.add_task("salaries", arg="150")
@@ -3169,7 +3295,7 @@ def handler_for(app: Dashboard):
             if path == "/setup/wants":
                 if not one.get("description", "").strip():
                     raise ValueError("Say in a sentence or two what you're looking for: it's what jobs are ranked by.")
-                if one.get("authorization") and "authorized_in_us" not in (
+                if one.get("authorization") and not profile_sync.authorized_in(
                         config.load_profile().get("work_authorization") or {}):
                     actions.set_work_authorization(tracker, one["authorization"])
                 types = [t for t in fields.get("job_types", []) if t in ("internship", "full_time")]
@@ -3440,6 +3566,16 @@ def handler_for(app: Dashboard):
     return Handler
 
 
+def scan_regularly(app: Dashboard, stop: threading.Event) -> None:
+    """Queue a research scan whenever the last one is RESEARCH_MINUTES old."""
+    while not stop.is_set():
+        last = app.tracker.last_task("research_scan")
+        if last is None or time.time() - datetime.fromisoformat(last["created_at"]).timestamp() >= RESEARCH_MINUTES * 60:
+            app.ensure_worker()
+            app.tracker.add_task("research_scan")
+        stop.wait(60)
+
+
 def serve(settings, port: int = 8770, start_worker: bool = True, host: str = "127.0.0.1") -> None:
     config.ensure_profile()
     app = Dashboard(settings, port)
@@ -3447,8 +3583,10 @@ def serve(settings, port: int = 8770, start_worker: bool = True, host: str = "12
         sources.apply_filters(app.tracker, config.load_profile())
     except SystemExit:
         pass  # No profile yet.
+    stop = threading.Event()
     if start_worker:
         app.ensure_worker()
+        threading.Thread(target=scan_regularly, args=(app, stop), daemon=True).start()
     server = ThreadingHTTPServer((host, port), handler_for(app))
     print(f"Dashboard: http://{host}:{port}/  (Ctrl+C to stop)", flush=True)
     try:
@@ -3456,5 +3594,6 @@ def serve(settings, port: int = 8770, start_worker: bool = True, host: str = "12
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         server.server_close()
         app.stop_worker()

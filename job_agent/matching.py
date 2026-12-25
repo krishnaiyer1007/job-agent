@@ -25,7 +25,9 @@ STOPWORDS = set("""a an and or the of for in on at to with without by from as is
 you your it its this that these those any all some more most less very also just not no nor but
 role roles job jobs position positions work working team teams company companies opportunity
 looking interested interest want would like prefer especially fine too e g eg etc ok kind kinds
-internship internships intern full time fulltime new grad graduate entry level""".split())
+internship internships intern full time fulltime new grad graduate entry level
+fit fits match matches matching suit suits suitable profile resume background skills experience
+anything everything relevant related""".split())
 # Spellings job titles use for the same thing.
 ALIASES = {"machine learning": "ml", "artificial intelligence": "ai", "natural language processing": "nlp",
            "large language models": "llm", "large language model": "llm", "llms": "llm",
@@ -68,6 +70,15 @@ def terms(text: str) -> list[str]:
 NEGATION = re.compile(r"\b(?:not|no|never|except|avoid|excluding|don'?t|without)\b[^.;\n]*", re.I)
 
 
+def resume_words(profile: dict) -> list[str]:
+    """What you do, from your resume's headline and degree subjects: for a description that names no
+    kind of job ("jobs that fit my profile" once kept 1 of 124,885)."""
+    top = (config.read_optional("resume.md") or "").split("\n## ")[0].splitlines()[1:]
+    headline = next((line for line in top if line.strip() and "@" not in line and "http" not in line
+                     and len(line) < 120), "")
+    return terms(" ".join([headline, *(d.get("major") or "" for d in (profile.get("education") or [])[:1])]))
+
+
 def query_of(profile: dict) -> tuple[Counter, set, list[str]]:
     """What a job title is scored against: words from your role titles (weighted 3) and
     description, words the description rules out, and the role titles themselves."""
@@ -78,6 +89,8 @@ def query_of(profile: dict) -> tuple[Counter, set, list[str]]:
     for role in prefs.get("roles") or []:
         query.update({t: 3 for t in terms(role)})
     query.update({t: 1 for t in terms(NEGATION.sub(" ", description)) if t not in query})
+    if not query:
+        query.update(set(resume_words(profile)) - unwanted)
     unwanted -= set(query)
     return query, unwanted, [r.lower() for r in prefs.get("roles") or [] if r.strip()]
 
@@ -105,17 +118,23 @@ def keyword_rank(tracker, profile: dict) -> int:
     seen = Counter(t for words in titles.values() for t in words)
     idf = {t: math.log(1 + len(jobs) / (1 + seen[t])) for t in query}
     bonus = max(idf.values()) * 3
+    from .filters import uk_place
+
+    # Searching worldwide from the UK: jobs there first, or the far more numerous US ones fill the shortlist.
+    uk = (profile.get("contact") or {}).get("country") == "United Kingdom"
 
     def raw(job) -> float:
         words = titles[job["id"]]
         value = sum(w * idf[t] for t, w in query.items() if t in words)
         if any(p in (job["title"] or "").lower() for p in phrases):
             value += bonus  # The exact role title.
+        if uk and uk_place(job["location"] or ""):
+            value *= 2
         return value / 2 if words & unwanted else value
 
     raws = {j["id"]: raw(j) for j in jobs}
     best = max(raws.values()) or 1
-    current = hashlib.sha1(json.dumps([sorted(query.items()), sorted(unwanted), best]).encode()).hexdigest()[:12]
+    current = hashlib.sha1(json.dumps([sorted(query.items()), sorted(unwanted), best, uk]).encode()).hexdigest()[:12]
     changed = 0
     for job in jobs:
         details = json.loads(job["details"] or "{}")

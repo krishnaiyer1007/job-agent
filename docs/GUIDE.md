@@ -293,6 +293,42 @@ or submit for you, change caps, or invent an answer; those checks are code.
 - **People finder** (see People to contact): searches for people at the
   company; code checks each one against what the pages and results showed.
 
+### Applying in the UK
+
+A resume with a UK address sets your country to the United Kingdom. Then:
+
+- **Locations** on Search: `United Kingdom` keeps any job with a UK office, and `Remote` means remote in the UK.
+- **Work authorization** on Profile lists UK statuses (citizen, settled, Student, Graduate, Skilled Worker and others).
+  Forms' right-to-work and sponsorship questions are answered from it by fixed rules (`profile_sync.UK_STATUS_RULES`),
+  only for UK jobs. What your status doesn't settle is left for you, never guessed: a Student visa on a permanent job,
+  "unrestricted" right to work, or a question about another country.
+- "We can't sponsor visas" sets a job aside only if you need sponsorship now; "British citizens only" does unless you're
+  settled.
+- Industrial placements and years in industry count as internships.
+
+### Research watch
+
+The **Research** page lists PhDs worldwide, part-time remote research roles and new papers from public feeds: EURAXESS,
+Nature Careers, Science Careers, Jobbnorge (Norway), Platsbanken (Sweden), Monash, four UK universities, and arXiv cs.RO
+and cs.CV. **Scan now** reads them without a model. A PhD shows when its title names one and its title or opening text
+names a robotics, AI or engineering topic; funding, eligibility and deadline are quoted from the listing when it states
+them, and one past a known closing date is hidden. Any other role shows only when its text says it is both part-time and
+remote. EURAXESS's feed holds only its newest 20 posts, so scan often or use `--watch`. Most US and Canadian PhDs are
+admissions rather than advertised posts, so few appear. **Draft an idea** compares a paper's abstract with up to three
+saved ones using your local model (`LOCAL_MODEL`): unverified, so check it against the full papers. Leads never enter
+Ranked jobs and nothing is applied to; to prepare a role, paste its link on Today.
+
+**PhDs and your CV.** While the dashboard is open it scans every 30 minutes. Claude scores each new PhD against your master
+resume and checks its entry rules (degree, nationality, dates); PhDs you can apply for come first. For good fits whose
+advert names a contact it writes a tailored CV and an enquiry email, up to `PHD_EMAIL_LIMIT` (3) a day and one per
+person. You send them with **Open in Gmail**, or set `GMAIL_APP_PASSWORD` in `.env` to have them sent for you: only when
+every stated entry rule is met, the address is in the advert, and the draft passed its checks. Applications through a
+university's own page are always yours to submit.
+
+`uv run job-agent research` scans once, `--watch` keeps scanning at each feed's interval until Ctrl+C, and
+`--idea URL` drafts an idea. To choose your own feeds, create `profile/research-feeds.json`, which replaces the built-in
+ones: `{"Robotics": ["paper", "https://rss.arxiv.org/rss/cs.RO", 180]}` (name: `role` or `paper`, address, minutes).
+
 ### Seeing how it works
 
 - **How this was made.** Every run on a job (prepare, finding people,
@@ -446,6 +482,8 @@ resume, and the PDF if you give one (one Sonnet call for the keywords).
 | `job_agent/static/chat.js` | The chat page: sending, live updates, cards |
 | `job_agent/web.py`, `pageview.py` | The explorer agent, its page view, and the coded replay |
 | `job_agent/research.py` | The research agent: search, read, quote-checked facts |
+| `job_agent/phd.py` | PhD fit, tailored CV and enquiry email |
+| `job_agent/research_watch.py` | The Research page's feeds: PhDs, part-time remote roles, papers, ideas from the local model |
 | `job_agent/people.py` | People to contact: the finder agent and its checks, drafts, sending and reminders |
 | `job_agent/strategy.py` | How to apply: Reach out first, Apply or Think twice, from signals in code |
 | `job_agent/first_read.py` | A hiring manager's first read of each packet, quotes checked in code |

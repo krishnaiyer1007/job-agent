@@ -585,6 +585,11 @@ class Tracker:
         return dict(row) if row else None
 
     @locked
+    def last_task(self, kind: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM tasks WHERE kind = ? ORDER BY id DESC LIMIT 1", (kind,)).fetchone()
+        return dict(row) if row else None
+
+    @locked
     def tasks(self, limit: int = 30) -> list[dict]:
         rows = self.db.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]

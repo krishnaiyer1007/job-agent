@@ -44,7 +44,8 @@ short sentences, first person, concrete nouns (the dataset, the system, the
 course, the tool). Prefer verbs to nouns ("cut the runtime", not "achieved a
 reduction in runtime"). If a writing_sample is given, match its sentence
 length and formality. Test each sentence: could another applicant send it
-unchanged? If so, make it specific or cut it.
+unchanged? If so, make it specific or cut it. For a job in the UK, use British
+spelling (organisation, programme) in what you write; keep names and quotes as given.
 
 These read as machine-written to recruiters, so never use them:
 - words: delve, pivotal, crucial, robust, seamless, tapestry, testament,

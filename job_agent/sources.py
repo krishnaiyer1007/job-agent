@@ -455,7 +455,10 @@ BOARD_FEEDS = {"greenhouse": greenhouse_board, "lever": lever_board, "ashby": as
 
 
 def guess_job_type(title: str) -> str:
-    return "internship" if re.search(r"\bintern(ship)?\b|co-?op", title, re.I) else "full_time"
+    # UK placements are internships: "Industrial Placement", "Year in Industry", "Placement Year".
+    return "internship" if re.search(
+        r"\bintern(ship)?\b|co-?op|\b(industrial|student|undergraduate|summer|month|year|work|engineering|engineer)\s+"
+        r"placement\b|\bplacement\s+(year|student)|\byear[- ]in[- ]industry\b", title, re.I) else "full_time"
 
 
 def html_to_text(content: str) -> str:

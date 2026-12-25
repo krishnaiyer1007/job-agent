@@ -49,6 +49,8 @@ TASKS = {
     "people": ("standard", "medium"),          # agent: finds people to contact; code checks each one
     "web_search": ("standard", "low"),         # one search through Claude's web search, results as given
     "outreach": ("best", "medium"),            # emails and LinkedIn notes to people at the company
+    "phd_fit": ("standard", "medium"),         # PhD adverts against your CV, and whether you meet their entry rules
+    "phd_email": ("best", "medium"),           # the enquiry email to a supervisor
     "first_read": ("standard", "medium"),      # a hiring manager's read: a different model from the writer's
     "ats_keywords": ("standard", "low"),       # a posting's search keywords, for `job-agent ats` (prepare gets them with the fit check)
     "prescreen": ("light", "low"),             # the local model's quick first look, before the full fit check
